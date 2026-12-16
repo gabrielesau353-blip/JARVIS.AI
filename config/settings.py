@@ -31,17 +31,23 @@ class JarvisSettings(BaseModel):
 
 
 def get_api_key() -> str:
-    """Securely retrieve the Google API key."""
+    """Retrieve the Gemini API key securely."""
 
-    try:
-        key = st.secrets.get("GOOGLE_API_KEY", "")
-    except Exception:
-        key = os.getenv("GOOGLE_API_KEY", "")
+    key = ""
+
+    for key_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        try:
+            key = st.secrets.get(key_name, "")
+        except Exception:
+            key = os.getenv(key_name, "")
+
+        if key:
+            break
 
     if not key:
         raise RuntimeError(
-            "GOOGLE_API_KEY is missing. "
-            "Configure it in Streamlit Secrets."
+            "Gemini API key is missing. "
+            "Configure GEMINI_API_KEY in Streamlit Secrets."
         )
 
     return str(key).strip()
