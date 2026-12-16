@@ -1,6 +1,7 @@
 """JARVIS AI - Main Application."""
 
 import streamlit as st
+import traceback
 
 from config.settings import settings
 from core.orchestrator import JarvisOrchestrator
@@ -30,6 +31,7 @@ def initialize_jarvis():
         try:
             st.session_state.orchestrator = JarvisOrchestrator()
             st.session_state.initialization_error = None
+
         except Exception as error:
             st.session_state.initialization_error = str(error)
 
@@ -48,7 +50,7 @@ def render_sidebar():
         else:
             st.warning("Intelligence engine unavailable")
 
-        st.caption(f"Version {settings.app_version}")
+        st.caption(f"Version: {settings.app_version}")
         st.caption(f"Model: {settings.default_model}")
 
         st.divider()
@@ -58,21 +60,15 @@ def render_sidebar():
             st.rerun()
 
         st.subheader("Conversation")
-
-        st.write(
-            f"Messages: {len(st.session_state.messages)}"
-        )
+        st.write(f"Messages: {len(st.session_state.messages)}")
 
         st.divider()
-
         st.caption("JARVIS AI | Powered by Google Gemini")
 
 
 def render_header():
     st.title("JARVIS AI")
-    st.markdown(
-        "### Your intelligent personal assistant"
-    )
+    st.markdown("### Your intelligent personal assistant")
 
     st.caption(
         "Academic support · Analysis · Mathematics · Planning"
@@ -88,6 +84,7 @@ def render_chat():
 
 
 def process_user_message(prompt):
+
     st.session_state.messages.append({
         "role": "user",
         "content": prompt
@@ -103,7 +100,9 @@ def process_user_message(prompt):
 
     try:
         with st.chat_message("assistant"):
+
             with st.spinner("JARVIS is analyzing your request..."):
+
                 response = (
                     st.session_state.orchestrator.process_message(
                         prompt,
@@ -119,23 +118,21 @@ def process_user_message(prompt):
         })
 
     except Exception as error:
-        error_message = (
-            "JARVIS encountered a technical problem. "
-            "Please verify the API configuration and try again."
-        )
 
         with st.chat_message("assistant"):
-            st.error(error_message)
+            st.error("JARVIS encountered an error.")
 
-        st.session_state.messages.append({
-            "role": "assistant",
-            "content": error_message
-        })
+            st.markdown("**Technical details:**")
+            st.code(str(error))
+
+            with st.expander("Full error information"):
+                st.code(traceback.format_exc())
 
         st.session_state.last_error = str(error)
 
 
 def main():
+
     initialize_session()
     initialize_jarvis()
 
@@ -143,10 +140,12 @@ def main():
     render_header()
 
     if st.session_state.initialization_error:
-        st.error(
-            "JARVIS could not initialize. "
-            "Check your Google API key and configuration."
-        )
+
+        st.error("JARVIS could not initialize.")
+
+        st.markdown("**Initialization error:**")
+
+        st.code(st.session_state.initialization_error)
 
         st.stop()
 
@@ -162,4 +161,4 @@ def main():
 
 if __name__ == "__main__":
     main()
-      
+                             
