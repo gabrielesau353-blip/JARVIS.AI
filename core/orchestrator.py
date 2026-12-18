@@ -19,7 +19,6 @@ class JarvisOrchestrator:
         self.last_artifacts = []
 
     def process_message(self, message, history=None):
-        """Process a message and optionally create files."""
 
         if not isinstance(message, str) or not message.strip():
             raise ValueError("Message cannot be empty.")
@@ -32,19 +31,19 @@ class JarvisOrchestrator:
             limit=5
         )
 
-        # Explicit command to create a single file.
-        if message.strip().lower().startswith("/crear "):
-            return self._create_single_file(message.strip())
+        command = message.strip()
 
-        # Explicit command to create a complete project.
-        if message.strip().lower().startswith("/proyecto "):
-            return self._create_project(message.strip())
+        if command.lower().startswith("/crear "):
+            return self._create_single_file(command)
+
+        if command.lower().startswith("/proyecto "):
+            return self._create_project(command)
 
         contextual_message = (
             "Relevant stored information:\n"
             f"{memory_context}\n\n"
             "Current user message:\n"
-            f"{message.strip()}"
+            f"{command}"
         )
 
         return self.brain.generate_response(
@@ -53,24 +52,40 @@ class JarvisOrchestrator:
         )
 
     def _create_single_file(self, command):
+
         parts = command.split(maxsplit=2)
 
         if len(parts) < 3:
             return (
-                "Uso correcto: `/crear archivo.py descripción`.\n\n"
-                "Ejemplo: `/crear saludo.py crea un programa que salude`."
+                "Uso: `/crear archivo.py descripción`\n"
+                "Ejemplo: `/crear saludo.py crea un programa que salude`"
             )
 
-        filename, description = parts[1], parts[2]
+        filename = parts[1]
+        description = parts[2]
 
-        prompt = (
-            "Generate the complete content of one text file.\n"
-            f"Filename: {filename}\n"
-            f"Requirements: {description}\n"
-            "Return ONLY the file content. No Markdown fences."
-        )
+        prompt = f"""
+Generate the complete contents of this file.
+
+Filename: {filename}
+Requirements: {description}
+
+Return only the source code.
+Do not include Markdown fences or explanations.
+"""
 
         content = self.brain.generate_response(prompt)
+
+        # Remove accidental Markdown code fences.
+        content = content.strip()
+
+        if content.startswith("```"):
+            content = re.sub(
+                r"^```[a-zA-Z0-9_-]*\s*",
+                "",
+                content
+            )
+            content = re.sub(r"\s*```$", "", content)
 
         result = self.creator.create_file(filename, content)
 
@@ -81,71 +96,180 @@ class JarvisOrchestrator:
             f"Tamaño: {result['size']} bytes."
         )
 
+    def _extract_json(self, raw):
+
+        if not isinstance(raw, str) or not raw.strip():
+            raise ValueError("Gemini returned an empty response.")
+
+        # Remove Markdown fences if present.
+        cleaned = raw.strip()
+
+        cleaned = re.sub(
+            r"^```(?:json)?\s*",
+            "",
+            cleaned,
+            flags=re.IGNORECASE
+        )
+
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+
+        # First try the entire response.
+        try:
+            return json.loads(cleaned)
+        except json.JSONDecodeError:
+            pass
+
+        # Find the first complete JSON object.
+        start = cleaned.find("{")
+
+        if start == -1:
+            raise ValueError("No JSON object found.")
+
+        depth = 0
+        inside_string = False
+        escaped = False
+
+        for index in range(start, len(cleaned)):
+
+            char = cleaned[index]
+
+            if inside_string:
+
+                if escaped:
+                    escaped = False
+
+                elif char == "\\":
+                    escaped = True
+
+                elif char == '"':
+                    inside_string = False
+
+            else:
+
+                if char == '"':
+                    inside_string = True
+
+                elif char == "{":
+                    depth += 1
+
+                elif char == "}":
+                    depth -= 1
+
+                    if depth == 0:
+                        return json.loads(cleaned[start:index + 1])
+
+        raise ValueError("Incomplete JSON object.")
+
     def _create_project(self, command):
+
         parts = command.split(maxsplit=2)
 
         if len(parts) < 3:
             return (
-                "Uso correcto: `/proyecto nombre descripción`.\n\n"
-                "Ejemplo: `/proyecto mi_web crea una página web de videojuegos`."
+                "Uso: `/proyecto nombre descripción`\n"
+                "Ejemplo: `/proyecto mi_web crea una página de videojuegos`"
             )
 
-        project_name, description = parts[1], parts[2]
+        project_name = parts[1]
+        description = parts[2]
 
         prompt = f"""
-Create a complete software project.
+You are a professional software project generator.
 
-Project name: {project_name}
-Requirements: {description}
+Create a complete project with these requirements:
 
-Return ONLY valid JSON in this format:
+PROJECT NAME: {project_name}
+DESCRIPTION: {description}
+
+Return ONLY one valid JSON object using this exact structure:
+
 {{
   "files": {{
-    "index.html": "complete file content",
-    "style.css": "complete file content",
-    "script.js": "complete file content"
+    "index.html": "<complete HTML source>",
+    "style.css": "<complete CSS source>",
+    "script.js": "<complete JavaScript source>"
   }}
 }}
 
-Rules:
-- Include every required file.
-- Use relative filenames only.
-- Put all source code inside JSON strings.
-- Do not use Markdown fences.
-- Do not include explanations outside JSON.
+IMPORTANT RULES:
+1. Return valid JSON, not Markdown.
+2. Use double quotes for JSON keys and strings.
+3. Escape newlines and special characters correctly.
+4. Do not add explanations before or after the JSON.
+5. Include complete working source code in every file.
+6. Use relative filenames only.
+7. Do not include empty files.
+8. Include a README.md when useful.
+9. Keep the project within 15 files.
 """
 
-        raw = self.brain.generate_response(prompt)
-
         try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            match = re.search(r"\{.*\}", raw, re.DOTALL)
 
-            if not match:
-                return "No pude interpretar los archivos generados. Inténtalo otra vez."
+            raw = self.brain.generate_response(prompt)
 
-            data = json.loads(match.group(0))
+            try:
+                data = self._extract_json(raw)
 
-        files = data.get("files")
+            except (ValueError, json.JSONDecodeError):
 
-        if not isinstance(files, dict):
-            return "Gemini no devolvió una estructura válida de archivos."
+                # Ask Gemini to repair its previous output.
+                repair_prompt = f"""
+Convert the following response into valid JSON.
 
-        result = self.creator.create_project(project_name, files)
+The required structure is:
+{{"files": {{"filename.html": "file contents"}}}}
 
-        zip_data = self.creator.create_zip(project_name)
+Return ONLY valid JSON.
+Do not use Markdown fences.
+Do not explain anything.
 
-        self.last_artifacts = [{
-            "project": project_name,
-            "filename": f"{project_name}.zip",
-            "data": zip_data,
-            "file_count": result["file_count"]
-        }]
+Previous response:
+{raw}
+"""
 
-        return (
-            f"¡Proyecto **{project_name}** creado correctamente!\n\n"
-            f"Archivos generados: {result['file_count']}.\n\n"
-            "Ya puedes descargarlo desde la sección de archivos."
+                repaired = self.brain.generate_response(repair_prompt)
+
+                data = self._extract_json(repaired)
+
+            files = data.get("files") if isinstance(data, dict) else None
+
+            if not isinstance(files, dict) or not files:
+                return (
+                    "Gemini no generó una lista válida de archivos. "
+                    "Inténtalo con una descripción más sencilla."
+                )
+
+            result = self.creator.create_project(
+                project_name,
+                files
             )
+
+            zip_data = self.creator.create_zip(project_name)
+
+            self.last_artifacts = [{
+                "project": project_name,
+                "filename": f"{project_name}.zip",
+                "data": zip_data,
+                "file_count": result["file_count"]
+            }]
+
+            return (
+                f"¡Proyecto **{project_name}** creado correctamente!\n\n"
+                f"Archivos generados: {result['file_count']}.\n\n"
+                "Puedes descargarlo desde el botón que aparece debajo del chat."
+            )
+
+        except json.JSONDecodeError:
+
+            return (
+                "Gemini no pudo generar un JSON válido después de dos intentos. "
+                "Prueba con una descripción más sencilla."
+            )
+
+        except Exception as error:
+
+            return (
+                "No pude completar la creación del proyecto.\n\n"
+                f"**Detalle:** {error}"
+        )
                 
