@@ -7,15 +7,17 @@ import re
 from core.brain import JarvisBrain
 from memory.manager import MemoryManager
 from tools.creator import CreatorEngine
+from tools.developer import DeveloperEngine
 
 
 class JarvisOrchestrator:
-    """Coordinates Gemini, memory and project creation."""
+    """Coordinates Gemini, memory, creation and development tools."""
 
-    def __init__(self, brain=None, memory=None, creator=None):
+    def __init__(self, brain=None, memory=None, creator=None, developer=None):
         self.brain = brain or JarvisBrain()
         self.memory = memory or MemoryManager()
         self.creator = creator or CreatorEngine()
+        self.developer = developer or DeveloperEngine()
         self.last_artifacts = []
 
     def process_message(self, message, history=None):
@@ -26,11 +28,6 @@ class JarvisOrchestrator:
         self.last_artifacts = []
         history = history or []
 
-        memory_context = self.memory.get_memory_context(
-            message,
-            limit=5
-        )
-
         command = message.strip()
 
         if command.lower().startswith("/crear "):
@@ -38,6 +35,17 @@ class JarvisOrchestrator:
 
         if command.lower().startswith("/proyecto "):
             return self._create_project(command)
+
+        if command.lower().startswith("/analizar "):
+            return self._analyze_project(command)
+
+        if command.lower().startswith("/revisar "):
+            return self._review_file(command)
+
+        memory_context = self.memory.get_memory_context(
+            message,
+            limit=5
+        )
 
         contextual_message = (
             "Relevant stored information:\n"
@@ -51,15 +59,16 @@ class JarvisOrchestrator:
             history=history
         )
 
+    # ---------------------------------------------
+    # FILE CREATION
+    # ---------------------------------------------
+
     def _create_single_file(self, command):
 
         parts = command.split(maxsplit=2)
 
         if len(parts) < 3:
-            return (
-                "Uso: `/crear archivo.py descripción`\n"
-                "Ejemplo: `/crear saludo.py crea un programa que salude`"
-            )
+            return "Uso: `/crear archivo.py descripción`"
 
         filename = parts[1]
         description = parts[2]
@@ -74,34 +83,33 @@ Return only the source code.
 Do not include Markdown fences or explanations.
 """
 
-        content = self.brain.generate_response(prompt)
+        content = self.brain.generate_response(prompt).strip()
 
-        # Remove accidental Markdown code fences.
-        content = content.strip()
-
-        if content.startswith("```"):
-            content = re.sub(
-                r"^```[a-zA-Z0-9_-]*\s*",
-                "",
-                content
-            )
-            content = re.sub(r"\s*```$", "", content)
+        content = re.sub(
+            r"^```[a-zA-Z0-9_-]*\s*",
+            "",
+            content
+        )
+        content = re.sub(r"\s*```$", "", content)
 
         result = self.creator.create_file(filename, content)
 
         self.last_artifacts = [result]
 
         return (
-            f"Archivo creado correctamente: **{result['filename']}**\n\n"
+            f"Archivo creado: **{result['filename']}**\n\n"
             f"Tamaño: {result['size']} bytes."
         )
+
+    # ---------------------------------------------
+    # PROJECT CREATION
+    # ---------------------------------------------
 
     def _extract_json(self, raw):
 
         if not isinstance(raw, str) or not raw.strip():
             raise ValueError("Gemini returned an empty response.")
 
-        # Remove Markdown fences if present.
         cleaned = raw.strip()
 
         cleaned = re.sub(
@@ -113,13 +121,11 @@ Do not include Markdown fences or explanations.
 
         cleaned = re.sub(r"\s*```$", "", cleaned)
 
-        # First try the entire response.
         try:
             return json.loads(cleaned)
         except json.JSONDecodeError:
             pass
 
-        # Find the first complete JSON object.
         start = cleaned.find("{")
 
         if start == -1:
@@ -134,24 +140,17 @@ Do not include Markdown fences or explanations.
             char = cleaned[index]
 
             if inside_string:
-
                 if escaped:
                     escaped = False
-
                 elif char == "\\":
                     escaped = True
-
                 elif char == '"':
                     inside_string = False
-
             else:
-
                 if char == '"':
                     inside_string = True
-
                 elif char == "{":
                     depth += 1
-
                 elif char == "}":
                     depth -= 1
 
@@ -165,10 +164,7 @@ Do not include Markdown fences or explanations.
         parts = command.split(maxsplit=2)
 
         if len(parts) < 3:
-            return (
-                "Uso: `/proyecto nombre descripción`\n"
-                "Ejemplo: `/proyecto mi_web crea una página de videojuegos`"
-            )
+            return "Uso: `/proyecto nombre descripción`"
 
         project_name = parts[1]
         description = parts[2]
@@ -176,35 +172,29 @@ Do not include Markdown fences or explanations.
         prompt = f"""
 You are a professional software project generator.
 
-Create a complete project with these requirements:
+Project name: {project_name}
+Description: {description}
 
-PROJECT NAME: {project_name}
-DESCRIPTION: {description}
-
-Return ONLY one valid JSON object using this exact structure:
-
+Return ONLY valid JSON in this format:
 {{
   "files": {{
-    "index.html": "<complete HTML source>",
-    "style.css": "<complete CSS source>",
-    "script.js": "<complete JavaScript source>"
+    "index.html": "complete source code",
+    "style.css": "complete source code",
+    "script.js": "complete source code"
   }}
 }}
 
-IMPORTANT RULES:
-1. Return valid JSON, not Markdown.
-2. Use double quotes for JSON keys and strings.
-3. Escape newlines and special characters correctly.
-4. Do not add explanations before or after the JSON.
-5. Include complete working source code in every file.
-6. Use relative filenames only.
-7. Do not include empty files.
-8. Include a README.md when useful.
-9. Keep the project within 15 files.
+Rules:
+- Return valid JSON only.
+- Use double quotes.
+- Escape newlines correctly.
+- No Markdown fences.
+- Use relative filenames.
+- Include complete source code.
+- Maximum 15 files.
 """
 
         try:
-
             raw = self.brain.generate_response(prompt)
 
             try:
@@ -212,38 +202,27 @@ IMPORTANT RULES:
 
             except (ValueError, json.JSONDecodeError):
 
-                # Ask Gemini to repair its previous output.
                 repair_prompt = f"""
-Convert the following response into valid JSON.
+Convert this response into valid JSON.
 
-The required structure is:
-{{"files": {{"filename.html": "file contents"}}}}
+Required structure:
+{{"files": {{"filename": "file contents"}}}}
 
-Return ONLY valid JSON.
-Do not use Markdown fences.
-Do not explain anything.
+Return only valid JSON without Markdown.
 
 Previous response:
 {raw}
 """
 
                 repaired = self.brain.generate_response(repair_prompt)
-
                 data = self._extract_json(repaired)
 
             files = data.get("files") if isinstance(data, dict) else None
 
             if not isinstance(files, dict) or not files:
-                return (
-                    "Gemini no generó una lista válida de archivos. "
-                    "Inténtalo con una descripción más sencilla."
-                )
+                return "Gemini did not generate a valid project structure."
 
-            result = self.creator.create_project(
-                project_name,
-                files
-            )
-
+            result = self.creator.create_project(project_name, files)
             zip_data = self.creator.create_zip(project_name)
 
             self.last_artifacts = [{
@@ -255,21 +234,77 @@ Previous response:
 
             return (
                 f"¡Proyecto **{project_name}** creado correctamente!\n\n"
-                f"Archivos generados: {result['file_count']}.\n\n"
-                "Puedes descargarlo desde el botón que aparece debajo del chat."
-            )
-
-        except json.JSONDecodeError:
-
-            return (
-                "Gemini no pudo generar un JSON válido después de dos intentos. "
-                "Prueba con una descripción más sencilla."
+                f"Archivos: {result['file_count']}.\n"
+                "Descarga el ZIP desde la interfaz."
             )
 
         except Exception as error:
+            return f"No pude crear el proyecto.\n\nDetalle: {error}"
 
-            return (
-                "No pude completar la creación del proyecto.\n\n"
-                f"**Detalle:** {error}"
-        )
-                
+    # ---------------------------------------------
+    # DEVELOPER ENGINE
+    # ---------------------------------------------
+
+    def _format_report(self, report):
+
+        lines = [
+            f"### Análisis: {report['filename']}",
+            f"**Estado:** {report['status']}",
+            ""
+        ]
+
+        for error in report["errors"]:
+            lines.append(f"- ❌ Error: {error}")
+
+        for warning in report["warnings"]:
+            lines.append(f"- ⚠️ Advertencia: {warning}")
+
+        for suggestion in report["suggestions"]:
+            lines.append(f"- 💡 {suggestion}")
+
+        if not report["errors"] and not report["warnings"]:
+            lines.append("No se encontraron problemas básicos.")
+
+        return "\n".join(lines)
+
+    def _review_file(self, command):
+
+        parts = command.split(maxsplit=1)
+
+        if len(parts) < 2:
+            return "Uso: `/revisar nombre_archivo.py`"
+
+        try:
+            report = self.developer.analyze_file(parts[1].strip())
+            return self._format_report(report)
+
+        except Exception as error:
+            return f"No pude revisar el archivo.\n\nDetalle: {error}"
+
+    def _analyze_project(self, command):
+
+        parts = command.split(maxsplit=1)
+
+        if len(parts) < 2:
+            return "Uso: `/analizar nombre_proyecto`"
+
+        try:
+            report = self.developer.analyze_project(parts[1].strip())
+
+            lines = [
+                f"## Análisis del proyecto: {report['project']}",
+                f"**Archivos revisados:** {report['total_files']}",
+                f"**Errores:** {report['total_errors']}",
+                f"**Advertencias:** {report['total_warnings']}",
+                ""
+            ]
+
+            for file_report in report["files"]:
+                lines.append(self._format_report(file_report))
+                lines.append("---")
+
+            return "\n".join(lines)
+
+        except Exception as error:
+            return f"No pude analizar el proyecto.\n\nDetalle: {error}"
+        
