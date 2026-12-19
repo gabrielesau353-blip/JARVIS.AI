@@ -1,17 +1,45 @@
-"""JARVIS AI - Android API Gateway."""
+"""JARVIS AI - Secure Android API Gateway."""
 
-from fastapi import FastAPI, HTTPException
+import os
+import secrets
+
+from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
+
 from core.orchestrator import JarvisOrchestrator
+
 
 app = FastAPI(
     title="JARVIS AI API",
-    description="Backend for the JARVIS Android application",
-    version="1.0.0"
+    description="Secure Android gateway",
+    version="1.1.0"
 )
 
-# One orchestrator instance for this server process.
 jarvis = JarvisOrchestrator()
+
+
+def verify_token(authorization: str | None):
+    expected_token = os.getenv("JARVIS_API_TOKEN", "")
+
+    if not expected_token:
+        raise HTTPException(
+            status_code=503,
+            detail="JARVIS API token is not configured."
+        )
+
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required."
+        )
+
+    provided_token = authorization[7:].strip()
+
+    if not secrets.compare_digest(provided_token, expected_token):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid authentication token."
+        )
 
 
 class ChatRequest(BaseModel):
@@ -29,7 +57,7 @@ def home():
     return {
         "name": "JARVIS AI",
         "status": "online",
-        "version": "1.0.0"
+        "version": "1.1.0"
     }
 
 
@@ -39,7 +67,12 @@ def health():
 
 
 @app.post("/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
+def chat(
+    request: ChatRequest,
+    authorization: str | None = Header(default=None)
+):
+    verify_token(authorization)
+
     try:
         response = jarvis.process_message(
             request.message,
@@ -53,4 +86,4 @@ def chat(request: ChatRequest):
             status_code=500,
             detail="JARVIS could not process the request."
         )
-      
+        
