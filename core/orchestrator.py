@@ -10,14 +10,22 @@ from tools.developer import DeveloperEngine
 
 
 class JarvisOrchestrator:
-    """Coordinates Gemini, memory, creation and development tools."""
+    """Coordinates Gemini, memory and development tools."""
 
-    def __init__(self, brain=None, memory=None, creator=None, developer=None):
+    def __init__(
+        self,
+        brain=None,
+        memory=None,
+        creator=None,
+        developer=None
+    ):
         self.brain = brain or JarvisBrain()
         self.memory = memory or MemoryManager()
         self.creator = creator or CreatorEngine()
         self.developer = developer or DeveloperEngine()
+
         self.last_artifacts = []
+        self.pending_correction = None
 
     def process_message(self, message, history=None):
 
@@ -26,7 +34,6 @@ class JarvisOrchestrator:
 
         self.last_artifacts = []
         history = history or []
-
         command = message.strip()
 
         if command.lower().startswith("/crear "):
@@ -40,6 +47,15 @@ class JarvisOrchestrator:
 
         if command.lower().startswith("/revisar "):
             return self._review_file(command)
+
+        if command.lower().startswith("/autofix "):
+            return self._prepare_correction(command)
+
+        if command.lower() == "/aprobar":
+            return self._approve_correction()
+
+        if command.lower() == "/rechazar":
+            return self._reject_correction()
 
         memory_context = self.memory.get_memory_context(
             message,
@@ -78,7 +94,7 @@ Generate the complete contents of this file.
 Filename: {filename}
 Requirements: {description}
 
-Return only the source code.
+Return only source code.
 Do not include Markdown fences or explanations.
 """
 
@@ -101,7 +117,7 @@ Do not include Markdown fences or explanations.
         )
 
     # ---------------------------------------------
-    # PROJECT CREATION
+    # JSON EXTRACTION
     # ---------------------------------------------
 
     def _extract_json(self, raw):
@@ -139,13 +155,16 @@ Do not include Markdown fences or explanations.
             char = cleaned[index]
 
             if inside_string:
+
                 if escaped:
                     escaped = False
                 elif char == "\\":
                     escaped = True
                 elif char == '"':
                     inside_string = False
+
             else:
+
                 if char == '"':
                     inside_string = True
                 elif char == "{":
@@ -157,6 +176,10 @@ Do not include Markdown fences or explanations.
                         return json.loads(cleaned[start:index + 1])
 
         raise ValueError("Incomplete JSON object.")
+
+    # ---------------------------------------------
+    # PROJECT CREATION
+    # ---------------------------------------------
 
     def _create_project(self, command):
 
@@ -174,7 +197,7 @@ You are a professional software project generator.
 Project name: {project_name}
 Description: {description}
 
-Return ONLY valid JSON in this format:
+Return ONLY valid JSON:
 {{
   "files": {{
     "index.html": "complete source code",
@@ -185,7 +208,6 @@ Return ONLY valid JSON in this format:
 
 Rules:
 - Return valid JSON only.
-- Use double quotes.
 - Escape newlines correctly.
 - No Markdown fences.
 - Use relative filenames.
@@ -194,6 +216,7 @@ Rules:
 """
 
         try:
+
             raw = self.brain.generate_response(prompt)
 
             try:
@@ -203,18 +226,16 @@ Rules:
 
                 repair_prompt = f"""
 Convert this response into valid JSON.
-
-Required structure:
-{{"files": {{"filename": "file contents"}}}}
-
-Return only valid JSON without Markdown.
+Required structure: {{"files": {{"filename": "content"}}}}
+Return only valid JSON.
 
 Previous response:
 {raw}
 """
 
-                repaired = self.brain.generate_response(repair_prompt)
-                data = self._extract_json(repaired)
+                data = self._extract_json(
+                    self.brain.generate_response(repair_prompt)
+                )
 
             files = data.get("files") if isinstance(data, dict) else None
 
@@ -241,7 +262,7 @@ Previous response:
             return f"No pude crear el proyecto.\n\nDetalle: {error}"
 
     # ---------------------------------------------
-    # DEVELOPER ENGINE
+    # PROJECT ANALYSIS
     # ---------------------------------------------
 
     def _format_report(self, report):
@@ -271,7 +292,7 @@ Previous response:
         parts = command.split(maxsplit=1)
 
         if len(parts) < 2:
-            return "Uso: `/revisar nombre_archivo.py`"
+            return "Uso: `/revisar archivo.py`"
 
         try:
             report = self.developer.analyze_file(parts[1].strip())
@@ -306,4 +327,139 @@ Previous response:
 
         except Exception as error:
             return f"No pude analizar el proyecto.\n\nDetalle: {error}"
+
+    # ---------------------------------------------
+    # AUTOFIX: PREPARE CORRECTION
+    # ---------------------------------------------
+
+    def _prepare_correction(self, command):
+
+        parts = command.split(maxsplit=1)
+
+        if len(parts) < 2:
+            return "Uso: `/autofix proyecto/archivo.py`"
+
+        filename = parts[1].strip()
+
+        try:
+            original = self.developer.read_source(filename)
+            report = self.developer.analyze_file(filename)
+
+            prompt = f"""
+You are an expert software engineer.
+
+Review and improve the following source code.
+
+File: {filename}
+
+Static analysis report:
+{json.dumps(report, ensure_ascii=False)}
+
+Original source code:
+<source>
+{original}
+</source>
+
+Instructions:
+- Correct genuine errors.
+- Preserve existing functionality.
+- Avoid unnecessary changes.
+- Do not remove important features.
+- Return ONLY the complete corrected source code.
+- Do not use Markdown fences.
+"""
+
+            corrected = self.brain.generate_response(prompt).strip()
+
+            corrected = re.sub(
+                r"^```[a-zA-Z0-9_-]*\s*",
+                "",
+                corrected
+            )
+            corrected = re.sub(r"\s*```$", "", corrected)
+
+            if not corrected:
+                return "Gemini did not generate corrected code."
+
+            if corrected == original:
+                return (
+                    "Gemini did not identify a necessary change. "
+                    "The original file remains untouched."
+                )
+
+            self.pending_correction = {
+                "filename": filename,
+                "original": original,
+                "corrected": corrected
+            }
+
+            return (
+                f"## Corrección preparada: {filename}\n\n"
+                "Gemini ha generado una posible versión corregida.\n\n"
+                "**El archivo original todavía no ha sido modificado.**\n\n"
+                "Para guardar la corrección escribe `/aprobar`.\n"
+                "Para descartarla escribe `/rechazar`."
+            )
+
+        except Exception as error:
+            return f"No pude preparar la corrección.\n\nDetalle: {error}"
+
+    # ---------------------------------------------
+    # AUTOFIX: APPROVE
+    # ---------------------------------------------
+
+    def _approve_correction(self):
+
+        if not self.pending_correction:
+            return "No hay ninguna corrección pendiente."
+
+        pending = self.pending_correction
+
+        try:
+
+            current = self.developer.read_source(
+                pending["filename"]
+            )
+
+            if current != pending["original"]:
+                self.pending_correction = None
+
+                return (
+                    "La corrección fue cancelada porque el archivo "
+                    "original cambió desde que se preparó."
+                )
+
+            result = self.developer.save_corrected_file(
+                pending["filename"],
+                pending["corrected"]
+            )
+
+            self.pending_correction = None
+
+            return (
+                f"¡Corrección aplicada correctamente!\n\n"
+                f"Archivo: **{result['filename']}**\n\n"
+                f"Copia original: `{result['backup']}`"
+            )
+
+        except Exception as error:
+            return f"No pude guardar la corrección.\n\nDetalle: {error}"
+
+    # ---------------------------------------------
+    # AUTOFIX: REJECT
+    # ---------------------------------------------
+
+    def _reject_correction(self):
+
+        if not self.pending_correction:
+            return "No hay ninguna corrección pendiente."
+
+        filename = self.pending_correction["filename"]
+
+        self.pending_correction = None
+
+        return (
+            f"Corrección cancelada para **{filename}**.\n\n"
+            "El archivo original permanece intacto."
+        )
         
