@@ -1,8 +1,6 @@
-
 """JARVIS AI - Central Configuration System."""
 
 import os
-import streamlit as st
 
 
 class JarvisSettings:
@@ -20,26 +18,37 @@ class JarvisSettings:
 def get_api_key():
     """Retrieve the Google API key securely."""
 
-    try:
-        key = st.secrets.get("GEMINI_API_KEY", "")
-        if not key:
-            key = st.secrets.get("GOOGLE_API_KEY", "")
-    except Exception:
-        key = ""
+    # First: environment variables.
+    key = os.getenv("GEMINI_API_KEY", "").strip()
 
     if not key:
-        key = os.getenv("GEMINI_API_KEY", "")
+        key = os.getenv("GOOGLE_API_KEY", "").strip()
 
+    # Second: Streamlit Secrets, when available.
     if not key:
-        key = os.getenv("GOOGLE_API_KEY", "")
+        try:
+            import streamlit as st
+
+            key = str(
+                st.secrets.get("GEMINI_API_KEY", "")
+            ).strip()
+
+            if not key:
+                key = str(
+                    st.secrets.get("GOOGLE_API_KEY", "")
+                ).strip()
+
+        except Exception:
+            key = ""
 
     if not key:
         raise RuntimeError(
-            "Missing GEMINI_API_KEY. "
-            "Configure it in Streamlit Secrets."
+            "Missing Google API key. Configure "
+            "GEMINI_API_KEY as an environment variable "
+            "or in Streamlit Secrets."
         )
 
-    return str(key).strip()
+    return key
 
 
 settings = JarvisSettings()
