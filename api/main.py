@@ -1,9 +1,11 @@
+
 """JARVIS AI - Secure Android API Gateway."""
 
 import os
 import secrets
 
-from fastapi import FastAPI, HTTPException, Header
+from fastapi import FastAPI, HTTPException, Security
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
 from core.orchestrator import JarvisOrchestrator
@@ -12,14 +14,18 @@ from core.orchestrator import JarvisOrchestrator
 app = FastAPI(
     title="JARVIS AI API",
     description="Secure Android gateway",
-    version="1.1.0"
+    version="1.2.0"
 )
 
 jarvis = JarvisOrchestrator()
 
+bearer_scheme = HTTPBearer(auto_error=False)
 
-def verify_token(authorization: str | None):
-    expected_token = os.getenv("JARVIS_API_TOKEN", "")
+
+def verify_token(
+    credentials: HTTPAuthorizationCredentials | None
+):
+    expected_token = os.getenv("JARVIS_API_TOKEN", "").strip()
 
     if not expected_token:
         raise HTTPException(
@@ -27,13 +33,13 @@ def verify_token(authorization: str | None):
             detail="JARVIS API token is not configured."
         )
 
-    if not authorization or not authorization.startswith("Bearer "):
+    if credentials is None:
         raise HTTPException(
             status_code=401,
             detail="Authentication required."
         )
 
-    provided_token = authorization[7:].strip()
+    provided_token = credentials.credentials.strip()
 
     if not secrets.compare_digest(provided_token, expected_token):
         raise HTTPException(
@@ -57,7 +63,7 @@ def home():
     return {
         "name": "JARVIS AI",
         "status": "online",
-        "version": "1.1.0"
+        "version": "1.2.0"
     }
 
 
@@ -69,9 +75,11 @@ def health():
 @app.post("/chat", response_model=ChatResponse)
 def chat(
     request: ChatRequest,
-    authorization: str | None = Header(default=None)
+    credentials: HTTPAuthorizationCredentials | None = Security(
+        bearer_scheme
+    )
 ):
-    verify_token(authorization)
+    verify_token(credentials)
 
     try:
         response = jarvis.process_message(
