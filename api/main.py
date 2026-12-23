@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import logging
 
 from fastapi import FastAPI, HTTPException, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -11,11 +12,17 @@ from pydantic import BaseModel, Field
 from core.orchestrator import JarvisOrchestrator
 
 
+# Configuración de registros de errores.
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("JARVIS")
+
+
 app = FastAPI(
     title="JARVIS AI API",
     description="Secure Android gateway",
-    version="1.3.0"
+    version="1.3.1"
 )
+
 
 # CORS: permite la comunicación con la interfaz web de JARVIS.
 app.add_middleware(
@@ -25,6 +32,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
 
 # Inicialización del cerebro de JARVIS.
 jarvis = JarvisOrchestrator()
@@ -73,7 +81,7 @@ def home():
     return {
         "name": "JARVIS AI",
         "status": "online",
-        "version": "1.3.0"
+        "version": "1.3.1"
     }
 
 
@@ -100,6 +108,8 @@ def chat(
         return ChatResponse(response=response)
 
     except Exception:
+        logger.exception("JARVIS processing error")
+
         raise HTTPException(
             status_code=500,
             detail="JARVIS could not process the request."
