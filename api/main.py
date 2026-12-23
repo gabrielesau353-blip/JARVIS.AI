@@ -1,4 +1,3 @@
-
 """JARVIS AI - Secure Android API Gateway."""
 
 import os
@@ -6,6 +5,7 @@ import secrets
 
 from fastapi import FastAPI, HTTPException, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from core.orchestrator import JarvisOrchestrator
@@ -14,9 +14,19 @@ from core.orchestrator import JarvisOrchestrator
 app = FastAPI(
     title="JARVIS AI API",
     description="Secure Android gateway",
-    version="1.2.0"
+    version="1.3.0"
 )
 
+# CORS: permite la comunicación con la interfaz web de JARVIS.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+# Inicialización del cerebro de JARVIS.
 jarvis = JarvisOrchestrator()
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -63,7 +73,7 @@ def home():
     return {
         "name": "JARVIS AI",
         "status": "online",
-        "version": "1.2.0"
+        "version": "1.3.0"
     }
 
 
